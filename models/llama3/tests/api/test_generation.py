@@ -5,17 +5,68 @@
 # top-level folder for each specific model found within the models/ directory at
 # the top-level of this source tree.
 
+import math
 import os
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 import torch
 
 from llama_models.datatypes import RawMediaItem, RawMessage, RawTextItem
+from llama_models.llama3.chat_format import LLMInput
 from llama_models.llama3.generation import Llama3
+from llama_models.llama3.model import Transformer
 
 THIS_DIR = Path(__file__).parent
+
+
+@pytest.mark.parametrize("prompts", [[[1, 2, 1]], [[1], [1, 2, 1]]], ids=["single", "mixed-length"])
+@pytest.mark.parametrize("logprobs", [True, False])
+def test_echo_prompt_logprobs(prompts, logprobs):
+    params = SimpleNamespace(max_seq_len=32, max_batch_size=2)
+    model = Mock(spec=Transformer)
+    model.params = params
+    model.forward.side_effect = lambda tokens, start_pos: torch.zeros((*tokens.shape, 4), device=tokens.device)
+    tokenizer = SimpleNamespace(pad_id=-1, stop_tokens=[3], decode=str, special_tokens={"<|image|>": 128256})
+    llama = Llama3(model, tokenizer, params)
+
+    steps = list(
+        llama.generate(
+            [LLMInput(tokens=prompt) for prompt in prompts],
+            temperature=0,
+            max_gen_len=1,
+            echo=True,
+            logprobs=logprobs,
+        )
+    )
+
+    prompt_steps = max(map(len, prompts))
+    first_output = min(map(len, prompts))
+    assert len(steps) == prompt_steps + prompt_steps - first_output + 1
+    for index, batch in enumerate(steps[:prompt_steps]):
+        for result, prompt in zip(batch, prompts, strict=True):
+            assert result.source == "input"
+            if index >= len(prompt):
+                assert result.token == tokenizer.pad_id
+                assert result.ignore_token
+                assert result.logprobs == ([0.0] if logprobs else None)
+            else:
+                assert result.token == prompt[index]
+                assert not result.ignore_token
+                if logprobs and index > 0:
+                    assert result.logprobs == pytest.approx([-math.log(4)])
+                elif not logprobs:
+                    assert result.logprobs is None
+
+    for index, batch in enumerate(steps[prompt_steps:], start=first_output):
+        for result, prompt in zip(batch, prompts, strict=True):
+            assert result.source == "output"
+            assert result.ignore_token == (index < len(prompt))
+    assert steps[-1][-1].token == 0
+    assert steps[-1][-1].logprobs == (pytest.approx([-math.log(4)]) if logprobs else None)
 
 
 def get_device():
