@@ -407,7 +407,7 @@ class Transformer(nn.Module):
         global_attn_mask, local_attn_mask = None, None
         if seqlen > 1:
             global_attn_mask = torch.full((seqlen, seqlen), float("-inf"), device=tokens.device)
-            global_attn_mask = torch.triu(global_attn_mask, diagonal=1).type_as(h)
+            global_attn_mask = torch.triu(global_attn_mask, diagonal=1)
 
             # https://github.com/pytorch/pytorch/issues/100005
             # torch.triu is buggy when the device is mps: filled values are
@@ -415,8 +415,17 @@ class Transformer(nn.Module):
             if global_attn_mask.device.type == torch.device("mps").type:
                 global_attn_mask = torch.nan_to_num(global_attn_mask, nan=0.0)
 
-            if chunk_size := self.args.attention_chunk_size:
-                local_attn_mask = create_chunked_attention_mask(seqlen, chunk_size, tokens.device)
+            # With a KV cache the scores have shape (seqlen, start_pos + seqlen): the
+            # cached positions are all visible to the new tokens.
+            global_attn_mask = torch.hstack(
+                [torch.zeros((seqlen, start_pos), device=tokens.device), global_attn_mask]
+            ).type_as(h)
+
+        if chunk_size := self.args.attention_chunk_size:
+            # The chunked (local) layers must be masked on every step, including
+            # single-token decode steps, otherwise a token past the first chunk
+            # attends to the whole KV cache instead of only its own chunk.
+            local_attn_mask = create_chunked_attention_mask(seqlen, chunk_size, tokens.device, start_pos=start_pos)
 
         for layer in self.layers:
             h = layer(h, start_pos, freqs_cis, global_attn_mask, local_attn_mask)
@@ -428,11 +437,20 @@ class Transformer(nn.Module):
 
 # tokens (0, K), (K, 2K), (2K, 3K) attend to each other when doing local chunked attention
 # in the iRoPE architecture
-def create_chunked_attention_mask(seq_len: int, attention_chunk_size: int, device: torch.device) -> torch.Tensor:
-    block_pos = torch.abs(
-        (torch.arange(seq_len).unsqueeze(0) // attention_chunk_size)
-        - (torch.arange(seq_len).unsqueeze(1) // attention_chunk_size)
-    )
-    token_pos = torch.arange(seq_len).unsqueeze(0) - torch.arange(seq_len).unsqueeze(1)
-    mask = (block_pos == 0) & (token_pos <= 0)
+def create_chunked_attention_mask(
+    seq_len: int,
+    attention_chunk_size: int,
+    device: torch.device,
+    start_pos: int = 0,
+) -> torch.Tensor:
+    """
+    Boolean mask of shape (seq_len, start_pos + seq_len) for the queries at absolute
+    positions [start_pos, start_pos + seq_len) over the keys at positions
+    [0, start_pos + seq_len). A query attends to a key iff the key is not in the
+    future and both are in the same chunk of `attention_chunk_size` tokens.
+    """
+    q_pos = torch.arange(start_pos, start_pos + seq_len).unsqueeze(1)
+    k_pos = torch.arange(start_pos + seq_len).unsqueeze(0)
+    same_chunk = (q_pos // attention_chunk_size) == (k_pos // attention_chunk_size)
+    mask = same_chunk & (k_pos <= q_pos)
     return mask.to(device)
