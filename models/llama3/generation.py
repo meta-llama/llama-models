@@ -150,6 +150,12 @@ class Llama3:
         self.tokenizer = tokenizer
         self.formatter = ChatFormat(tokenizer)
 
+    def _decode_token(self, token: int) -> str:
+        # the vision model uses 128256 for the image token in its input; it is not in the tokenizer vocabulary
+        if token == 128256:
+            token = self.formatter.vision_token
+        return self.tokenizer.decode([token])
+
     @torch.inference_mode()
     def generate(
         self,
@@ -217,7 +223,7 @@ class Llama3:
                     results.append(
                         GenerationResult(
                             token=t.item(),
-                            text=self.tokenizer.decode([t.item()]),
+                            text=self._decode_token(t.item()),
                             source="input",
                             logprobs=(token_logprobs[j, i : i + 1].tolist() if logprobs else None),
                             batch_idx=j,
@@ -261,6 +267,10 @@ class Llama3:
 
             target = tokens[:, prev_pos + 1 : cur_pos + 1]
             if is_vision:
+                # copy: the masking below must not overwrite media tokens in `tokens`, which
+                # is fed back to the model on later steps
+                target = target.clone()
+            if is_vision:
                 # the logits space (num_classes) is designed to never contain a media_token
                 # however our input token stream does contain them. we need to nuke them here
                 # or else the CUDA kernels will crash with an illegal memory access
@@ -285,7 +295,7 @@ class Llama3:
                 results.append(
                     GenerationResult(
                         token=t.item(),
-                        text=self.tokenizer.decode([t.item()]),
+                        text=self._decode_token(t.item()),
                         source="output",
                         logprobs=(token_logprobs[idx, cur_pos : cur_pos + 1].tolist() if logprobs else None),
                         batch_idx=idx,
