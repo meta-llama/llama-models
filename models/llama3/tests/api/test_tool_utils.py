@@ -21,6 +21,38 @@ class TestToolUtils(unittest.TestCase):
         assert tool_name == "getWeather"
         assert args == {"location": "New York", "date": "2023-08-05"}
 
+    def test_function_tag_with_nested_object(self):
+        res = ToolUtils.maybe_extract_custom_tool_call(
+            '<function=search>{"filter": {"city": "Paris", "tags": ["a", "b"]}, "limit": 5}</function>'
+        )
+        assert res == ("search", {"filter": {"city": "Paris", "tags": ["a", "b"]}, "limit": 5})
+
+    def test_function_tag_with_apostrophe_and_braces_in_string(self):
+        res = ToolUtils.maybe_extract_custom_tool_call(
+            '<function=send_message>{"text": "it\'s {not} a template", "to": "bob"}</function>'
+        )
+        assert res == ("send_message", {"text": "it's {not} a template", "to": "bob"})
+
+    def test_function_tag_with_multiline_json(self):
+        res = ToolUtils.maybe_extract_custom_tool_call('<function=getWeather>{\n  "location": "New York"\n}</function>')
+        assert res == ("getWeather", {"location": "New York"})
+
+    def test_function_tag_with_single_quoted_dict(self):
+        res = ToolUtils.maybe_extract_custom_tool_call("<function=getWeather>{'location': 'New York'}</function>")
+        assert res == ("getWeather", {"location": "New York"})
+
+    def test_function_tag_with_invalid_arguments(self):
+        assert ToolUtils.maybe_extract_custom_tool_call("<function=getWeather>{location: New York}</function>") is None
+
+    def test_function_tag_round_trip(self):
+        from llama_models.datatypes import ToolCall, ToolPromptFormat
+
+        arguments = {"query": "O'Reilly books", "filters": {"year": 2024, "lang": "en"}, "tags": ["python", "ml"]}
+        encoded = ToolUtils.encode_tool_call(
+            ToolCall(call_id="1", tool_name="search", arguments=arguments), ToolPromptFormat.function_tag
+        )
+        assert ToolUtils.maybe_extract_custom_tool_call(encoded) == ("search", arguments)
+
 
 class TestPythonListCheck(unittest.TestCase):
     def test_valid_list_with_single_function_call(self):
