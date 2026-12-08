@@ -128,3 +128,63 @@ class TestParsePythonList(unittest.TestCase):
             ),
         ]
         assert parse_python_list_for_function_calls(input_string) == expected
+
+
+class TestEncodeToolCallRoundTrip(unittest.TestCase):
+    """A tool call encoded into the prompt must decode back to the same call."""
+
+    def _round_trip(self, tool_name, arguments, tool_prompt_format):
+        from llama_models.datatypes import StopReason, ToolCall
+        from llama_models.llama3.chat_format import ChatFormat
+        from llama_models.llama3.tokenizer import Tokenizer
+
+        encoded = ToolUtils.encode_tool_call(
+            ToolCall(call_id="1", tool_name=tool_name, arguments=arguments), tool_prompt_format
+        )
+        formatter = ChatFormat(Tokenizer.get_instance())
+        message = formatter.decode_assistant_message_from_content(encoded + "<|eom_id|>", StopReason.end_of_turn)
+        assert len(message.tool_calls) == 1, f"tool call lost, decoded as content: {message.content!r}"
+        assert message.tool_calls[0].tool_name == tool_name
+        assert message.tool_calls[0].arguments == arguments
+        return encoded
+
+    def test_python_list_plain_values_unchanged(self):
+        from llama_models.datatypes import ToolPromptFormat
+
+        encoded = self._round_trip(
+            "get_weather", {"city": "San Francisco", "days": 3, "metric": True}, ToolPromptFormat.python_list
+        )
+        assert encoded == '[get_weather(city="San Francisco", days=3, metric=True)]'
+
+    def test_python_list_string_with_quotes(self):
+        from llama_models.datatypes import ToolPromptFormat
+
+        self._round_trip("search", {"q": 'who said "hello"'}, ToolPromptFormat.python_list)
+
+    def test_python_list_string_with_backslash_and_newline(self):
+        from llama_models.datatypes import ToolPromptFormat
+
+        self._round_trip(
+            "write_file", {"path": "C:\\new\\table.txt", "text": "line 1\nline 2"}, ToolPromptFormat.python_list
+        )
+
+    def test_python_list_dict_argument(self):
+        from llama_models.datatypes import ToolPromptFormat
+
+        self._round_trip("search", {"filter": {"city": "Paris", "year": 2024}}, ToolPromptFormat.python_list)
+
+    def test_builtin_plain_query_unchanged(self):
+        from llama_models.datatypes import BuiltinTool, ToolPromptFormat
+
+        encoded = self._round_trip(BuiltinTool.brave_search, {"query": "latest price of gold"}, ToolPromptFormat.json)
+        assert encoded == 'brave_search.call(query="latest price of gold")'
+
+    def test_builtin_query_with_quotes(self):
+        from llama_models.datatypes import BuiltinTool, ToolPromptFormat
+
+        for tool in (BuiltinTool.brave_search, BuiltinTool.wolfram_alpha, BuiltinTool.photogen):
+            self._round_trip(tool, {"query": 'who said "to be or not to be"'}, ToolPromptFormat.json)
+
+    def test_is_builtin_tool_call(self):
+        assert ToolUtils.is_builtin_tool_call('brave_search.call(query="gold price")')
+        assert not ToolUtils.is_builtin_tool_call("The price of gold is high.")

@@ -11,8 +11,26 @@ from typing import Optional, Tuple
 
 from ..datatypes import BuiltinTool, RecursiveType, ToolCall, ToolPromptFormat
 
-BUILTIN_TOOL_PATTERN = r'\b(?P<tool_name>\w+)\.call\(query="(?P<query>[^"]*)"\)'
+BUILTIN_TOOL_PATTERN = r'\b(?P<tool_name>\w+)\.call\(query="(?P<query>(?:[^"\\]|\\.)*)"\)'
 CUSTOM_TOOL_CALL_PATTERN = re.compile(r"<function=(?P<function_name>[^}]+)>(?P<args>{.*?})")
+
+
+def _string_literal(value: str) -> str:
+    """
+    Quote a string so that it is both a valid Python and a valid JSON string literal:
+    quotes, backslashes and control characters are escaped.
+    """
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _unescape_string_literal(value: str) -> str:
+    """Inverse of `_string_literal` for the text between the quotes. Unescaped text is returned as is."""
+    if "\\" not in value:
+        return value
+    try:
+        return json.loads(f'"{value}"')
+    except json.JSONDecodeError:
+        return value
 
 
 def is_json(s):
@@ -96,7 +114,7 @@ def parse_python_list_for_function_calls(input_string):
 class ToolUtils:
     @staticmethod
     def is_builtin_tool_call(message_body: str) -> bool:
-        match = re.search(ToolUtils.BUILTIN_TOOL_PATTERN, message_body)
+        match = re.search(BUILTIN_TOOL_PATTERN, message_body)
         return match is not None
 
     @staticmethod
@@ -107,7 +125,7 @@ class ToolUtils:
         # Check if a match is found and return it
         if match:
             tool_name = match.group("tool_name")
-            query = match.group("query")
+            query = _unescape_string_literal(match.group("query"))
             return tool_name, query
         else:
             return None
@@ -147,15 +165,9 @@ class ToolUtils:
 
     @staticmethod
     def encode_tool_call(t: ToolCall, tool_prompt_format: ToolPromptFormat) -> str:
-        if t.tool_name == BuiltinTool.brave_search:
-            q = t.arguments["query"]
-            return f'brave_search.call(query="{q}")'
-        elif t.tool_name == BuiltinTool.wolfram_alpha:
-            q = t.arguments["query"]
-            return f'wolfram_alpha.call(query="{q}")'
-        elif t.tool_name == BuiltinTool.photogen:
-            q = t.arguments["query"]
-            return f'photogen.call(query="{q}")'
+        if t.tool_name in (BuiltinTool.brave_search, BuiltinTool.wolfram_alpha, BuiltinTool.photogen):
+            q = _string_literal(t.arguments["query"])
+            return f"{t.tool_name.value}.call(query={q})"
         elif t.tool_name == BuiltinTool.code_interpreter:
             return t.arguments["code"]
         else:
@@ -177,13 +189,13 @@ class ToolUtils:
 
                 def format_value(value: RecursiveType) -> str:
                     if isinstance(value, str):
-                        return f'"{value}"'
+                        return _string_literal(value)
                     elif isinstance(value, (int, float, bool)) or value is None:
                         return str(value)
                     elif isinstance(value, list):
                         return f"[{', '.join(format_value(v) for v in value)}]"
                     elif isinstance(value, dict):
-                        return f"{{{', '.join(f'{k}={format_value(v)}' for k, v in value.items())}}}"
+                        return f"{{{', '.join(f'{_string_literal(str(k))}: {format_value(v)}' for k, v in value.items())}}}"
                     else:
                         raise ValueError(f"Unsupported type: {type(value)}")
 
