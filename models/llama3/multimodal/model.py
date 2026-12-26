@@ -1136,6 +1136,7 @@ class CrossAttentionTransformerText(torch.nn.Module):
             args.max_seq_len * 2,
             args.rope_theta,
             args.use_scaled_rope,
+            args.rope_scaling_factor,
         )
 
         self.args = args

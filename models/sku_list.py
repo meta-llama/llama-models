@@ -617,6 +617,7 @@ def arch_args_1b() -> dict:
         "norm_eps": 1e-05,
         "rope_theta": 500000.0,
         "use_scaled_rope": True,
+        "rope_scaling_factor": 32.0,
     }
 
 
@@ -632,6 +633,7 @@ def arch_args_3b() -> dict:
         "norm_eps": 1e-05,
         "rope_theta": 500000.0,
         "use_scaled_rope": True,
+        "rope_scaling_factor": 32.0,
     }
 
 

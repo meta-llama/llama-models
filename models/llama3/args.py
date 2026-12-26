@@ -47,6 +47,9 @@ class ModelArgs:
     norm_eps: float = 1e-5
     rope_theta: float = 500000
     use_scaled_rope: bool = False
+    # Llama 3.1 / 3.3 and the 3.2 vision models use 8; the Llama 3.2 1B and 3B text models use 32.
+    # If unset, it is inferred from the architecture (see `default_rope_scaling_factor`).
+    rope_scaling_factor: Optional[float] = None
 
     max_batch_size: int = 32
     max_seq_len: int = 2048
@@ -73,6 +76,20 @@ class ModelArgs:
 
         if self.n_kv_heads is None:
             self.n_kv_heads = self.n_heads
+        if self.use_scaled_rope and self.rope_scaling_factor is None:
+            self.rope_scaling_factor = default_rope_scaling_factor(self)
         assert self.n_kv_heads <= self.n_heads
         assert self.n_heads % self.n_kv_heads == 0
         assert self.dim % self.n_heads == 0
+
+
+# (dim, n_layers) of the Llama 3.2 1B and 3B text models. Their params.json files were shipped
+# without a rope scaling factor, but these models use 32 (as in their Hugging Face config.json),
+# not the factor 8 used by every other Llama 3 model with scaled RoPE.
+_LLAMA3_2_SMALL_TEXT_MODEL_SHAPES = {(2048, 16), (3072, 28)}
+
+
+def default_rope_scaling_factor(args: "ModelArgs") -> float:
+    if (args.dim, args.n_layers) in _LLAMA3_2_SMALL_TEXT_MODEL_SHAPES:
+        return 32.0
+    return 8.0
