@@ -12,7 +12,7 @@ from typing import Optional, Tuple
 from ..datatypes import BuiltinTool, RecursiveType, ToolCall, ToolPromptFormat
 
 BUILTIN_TOOL_PATTERN = r'\b(?P<tool_name>\w+)\.call\(query="(?P<query>[^"]*)"\)'
-CUSTOM_TOOL_CALL_PATTERN = re.compile(r"<function=(?P<function_name>[^}]+)>(?P<args>{.*?})")
+CUSTOM_TOOL_CALL_PATTERN = re.compile(r"<function=(?P<function_name>[^}>]+)>\s*(?={)")
 
 
 def is_json(s):
@@ -93,6 +93,27 @@ def parse_python_list_for_function_calls(input_string):
     return result
 
 
+def parse_function_tag_arguments(text: str) -> Optional[dict]:
+    """
+    Parse the arguments object that follows `<function=name>`.
+
+    The object is decoded as JSON up to its matching closing brace, so nested
+    objects, multi-line JSON and string values with quotes or braces are kept
+    intact. Single-quoted (Python literal) dicts are accepted as a fallback.
+    Returns None if no dict can be parsed.
+    """
+    try:
+        args, _ = json.JSONDecoder().raw_decode(text)
+    except json.JSONDecodeError:
+        end = text.find("</function>")
+        candidate = text[:end] if end != -1 else text
+        try:
+            args = ast.literal_eval(candidate.strip())
+        except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
+            return None
+    return args if isinstance(args, dict) else None
+
+
 class ToolUtils:
     @staticmethod
     def is_builtin_tool_call(message_body: str) -> bool:
@@ -124,12 +145,10 @@ class ToolUtils:
         match = re.search(CUSTOM_TOOL_CALL_PATTERN, message_body)
         if match:
             tool_name = match.group("function_name")
-            query = match.group("args")
-            try:
-                return tool_name, json.loads(query.replace("'", '"'))
-            except Exception as e:
-                print("Exception while parsing json query for custom tool call", query, e)
-                return None
+            args = parse_function_tag_arguments(message_body[match.end() :])
+            if args is None:
+                print("Exception while parsing json query for custom tool call", message_body[match.end() :])
+            return (tool_name, args) if args is not None else None
         elif is_json(message_body):
             response = json.loads(message_body)
             if ("type" in response and response["type"] == "function") or ("name" in response):
