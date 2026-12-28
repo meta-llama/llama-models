@@ -210,23 +210,33 @@ class Llama3:
         eos_reached = torch.tensor([False] * bsz)
         input_text_mask = tokens != pad_id
 
-        if echo:
+        def prompt_results() -> Generator[List[GenerationResult], None, None]:
             for i in range(max_prompt_len):
                 results = []
-                for j, t in enumerate(tokens[:, i]):
+                for j, prompt in enumerate(prompt_tokens):
+                    is_padding = i >= len(prompt)
+                    token = pad_id if is_padding else int(prompt[i])
+                    score = None
+                    if logprobs:
+                        score = [0.0] if is_padding else token_logprobs[j, i : i + 1].tolist()
                     results.append(
                         GenerationResult(
-                            token=t.item(),
-                            text=self.tokenizer.decode([t.item()]),
+                            token=token,
+                            text=self.tokenizer.decode([token]),
                             source="input",
-                            logprobs=(token_logprobs[j, i : i + 1].tolist() if logprobs else None),
+                            logprobs=score,
                             batch_idx=j,
                             finished=False,
-                            ignore_token=t.item() == pad_id,
+                            ignore_token=token == pad_id,
                         )
                     )
                 yield results
 
+        defer_echo = echo and logprobs
+        if echo and not defer_echo:
+            yield from prompt_results()
+
+        pending_outputs = []
         stop_tokens = torch.tensor(self.tokenizer.stop_tokens)
 
         prev_pos = 0
@@ -293,7 +303,16 @@ class Llama3:
                         ignore_token=cur_pos < len(prompt_tokens[idx]),
                     )
                 )
-            yield results
+            if defer_echo and cur_pos < max_prompt_len - 1:
+                # Shorter prompts can start generating before the last prompt is scored.
+                pending_outputs.append(results)
+            else:
+                if defer_echo:
+                    yield from prompt_results()
+                    yield from pending_outputs
+                    pending_outputs.clear()
+                    defer_echo = False
+                yield results
 
             prev_pos = cur_pos
             if all(eos_reached):
