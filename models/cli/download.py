@@ -48,6 +48,16 @@ class Download(Subcommand):
         setup_download_parser(self.parser)
 
 
+def _positive_int(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid integer value: {value!r}") from None
+    if parsed < 1:
+        raise argparse.ArgumentTypeError("value must be at least 1")
+    return parsed
+
+
 def setup_download_parser(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--source",
@@ -74,7 +84,7 @@ def setup_download_parser(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         "--max-parallel",
-        type=int,
+        type=_positive_int,
         required=False,
         default=3,
         help="Maximum number of concurrent downloads",
@@ -126,6 +136,12 @@ class ParallelDownloader:
         buffer_size: int = 1024 * 1024,
         timeout: int = 30,
     ):
+        if max_concurrent_downloads < 1:
+            raise ValueError("max_concurrent_downloads must be at least 1")
+        if buffer_size <= 0:
+            raise ValueError("buffer_size must be positive")
+        if timeout <= 0:
+            raise ValueError("timeout must be positive")
         self.max_concurrent_downloads = max_concurrent_downloads
         self.buffer_size = buffer_size
         self.timeout = timeout
