@@ -17,6 +17,12 @@ from fairscale.nn.model_parallel.initialize import get_model_parallel_rank, get_
 
 def map_mp_rank(old_mp_size: int, new_mp_size: int, new_mp_rank: int) -> List[int]:
     """Map a new MP rank to a list of old MP ranks given a change in MP size."""
+    if old_mp_size <= 0:
+        raise ValueError(f"old_mp_size must be positive, got {old_mp_size}")
+    if new_mp_size <= 0:
+        raise ValueError(f"new_mp_size must be positive, got {new_mp_size}")
+    if not 0 <= new_mp_rank < new_mp_size:
+        raise ValueError(f"new_mp_rank must satisfy 0 <= new_mp_rank < {new_mp_size}, got {new_mp_rank}")
     if new_mp_size % old_mp_size == 0:
         # Read old MP shard and split it into smaller ones
         return [new_mp_rank * old_mp_size // new_mp_size]
