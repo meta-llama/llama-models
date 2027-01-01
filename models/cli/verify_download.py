@@ -9,7 +9,7 @@ import argparse
 import hashlib
 from dataclasses import dataclass
 from functools import partial
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn
@@ -60,12 +60,35 @@ def calculate_sha256(filepath: Path, chunk_size: int = 8192) -> str:
 def load_checksums(checklist_path: Path) -> dict[str, str]:
     checksums = {}
     with open(checklist_path) as f:
-        for line in f:
-            if line.strip():
-                sha256sum, filepath = line.strip().split("  ", 1)
-                # Remove leading './' if present
-                filepath = filepath.lstrip("./")
-                checksums[filepath] = sha256sum
+        for line_number, line in enumerate(f, start=1):
+            stripped = line.strip()
+            if not stripped:
+                continue
+            parts = stripped.split(None, 1)
+            if len(parts) != 2:
+                raise ValueError(
+                    f"Malformed checksum line {line_number} in {checklist_path}: "
+                    "expected '<checksum> <filename>'"
+                )
+            checksum, filepath = parts
+            filepath = filepath.strip()
+            if filepath.startswith("*"):
+                filepath = filepath[1:].strip()
+            filepath = filepath.removeprefix("./")
+            if not filepath:
+                raise ValueError(
+                    f"Malformed checksum line {line_number} in {checklist_path}: "
+                    "expected '<checksum> <filename>'"
+                )
+            posix_path = PurePosixPath(filepath)
+            windows_path = PureWindowsPath(filepath)
+            if posix_path.is_absolute() or windows_path.drive or ".." in posix_path.parts or ".." in windows_path.parts:
+                raise ValueError(f"Invalid checksum path on line {line_number} in {checklist_path}: {filepath!r}")
+            if filepath in checksums:
+                raise ValueError(
+                    f"Duplicate checksum entry for {filepath!r} on line {line_number} in {checklist_path}"
+                )
+            checksums[filepath] = checksum
     return checksums
 
 
