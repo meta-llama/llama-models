@@ -118,6 +118,9 @@ def run_verify_cmd(args: argparse.Namespace, parser: argparse.ArgumentParser):
         parser.error(f"Checklist file not found: {checklist_path}")
 
     checksums = load_checksums(checklist_path)
+    if not checksums:
+        console.print(f"[red]No checksums found in {checklist_path}; nothing was verified.[/red]")
+        raise SystemExit(1)
     results = verify_files(model_dir, checksums, console)
 
     # Print results
@@ -140,3 +143,5 @@ def run_verify_cmd(args: argparse.Namespace, parser: argparse.ArgumentParser):
 
     if all_good:
         console.print("\n[green]All files verified successfully![/green]")
+    else:
+        raise SystemExit(1)
